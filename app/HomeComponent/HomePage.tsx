@@ -6,6 +6,7 @@ import ServiceSection from './ServiceSection'
 import TestimonialSection from './TestimonialSection'
 import WorkSection from './WorkSection'
 import { featuredCategoriesQuery } from '@/lib/queries'
+import PicknnovateSection from './PicknnovateSection'
 
 const HomePage = async () => {
     const works = await client.fetch(featuredCategoriesQuery)
@@ -15,6 +16,7 @@ const HomePage = async () => {
             <HeroSection />
             <AboutSection />
             <ServiceSection />
+            <PicknnovateSection />
             <WorkSection works={works} />
             <TestimonialSection />
             <CTASection />
