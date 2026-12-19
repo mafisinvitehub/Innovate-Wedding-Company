@@ -5,6 +5,7 @@ import HeroSection from './HeroSection'
 import ServiceSection from './ServiceSection'
 import TestimonialSection from './TestimonialSection'
 import WorkSection from './WorkSection'
+import FestivalOffers from './FestivalOffers'
 import { featuredCategoriesQuery } from '@/lib/queries'
 import PicknnovateSection from './PicknnovateSection'
 
@@ -14,6 +15,7 @@ const HomePage = async () => {
     return (
         <div>
             <HeroSection />
+            <FestivalOffers />
             <AboutSection />
             <ServiceSection />
             <PicknnovateSection />
