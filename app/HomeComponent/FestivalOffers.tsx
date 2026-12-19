@@ -764,12 +764,9 @@ export default function FestivalOffers({
     const reduce = !!useReducedMotion();
     const [active, setActive] = useState(0);
     const [playing, setPlaying] = useState(true);
-    const [hovered, setHovered] = useState(false);
-    const [focused, setFocused] = useState(false);
-
     const current = SCENES[active];
     const Scene = current.Scene;
-    const shouldAutoplay = playing && !hovered && !focused && !reduce;
+    const shouldAutoplay = playing && !reduce;
 
     useEffect(() => {
         if (!shouldAutoplay) return;
@@ -805,18 +802,6 @@ export default function FestivalOffers({
             className={`fo ${display.variable} ${sans.variable} ${tamil.variable}${className ? ` ${className}` : ""}`}
             aria-label="Festival season offers"
             aria-roledescription="carousel"
-            onPointerEnter={(event) => {
-                if (event.pointerType === "mouse") setHovered(true);
-            }}
-            onPointerLeave={(event) => {
-                if (event.pointerType === "mouse") setHovered(false);
-            }}
-            onFocusCapture={() => setFocused(true)}
-            onBlurCapture={(event) => {
-                if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
-                    setFocused(false);
-                }
-            }}
             onKeyDown={handleKeyDown}
         >
             <style>{css}</style>
@@ -836,10 +821,16 @@ export default function FestivalOffers({
                                 <motion.div
                                     className="fo-kb"
                                     initial={false}
-                                    animate={reduce ? undefined : { scale: 1.055, x: -10 }}
+                                    animate={reduce ? undefined : {
+                                        scale: [1.025, 1.065, 1.025],
+                                        x: [-12, 12, -12],
+                                        y: [0, -5, 0],
+                                    }}
                                     transition={{
-                                        duration: SCENE_MS / 1000 + 0.8,
-                                        ease: "linear",
+                                        duration: 18,
+                                        ease: "easeInOut",
+                                        repeat: Infinity,
+                                        repeatType: "loop",
                                     }}
                                 >
                                     <Scene />
@@ -995,6 +986,7 @@ const css = `
   color:var(--gold2);background:rgba(255,255,255,.06);cursor:pointer;transition:background .2s,color .2s,transform .2s}
 .fo-play-toggle:hover{background:rgba(232,199,122,.18);color:#fff;transform:scale(1.04)}
 .fo-play-toggle:focus-visible{outline:2px solid #fff;outline-offset:3px}
+.fo-play-toggle:active{transform:scale(.94)}
 .fo-timeline button{all:unset;cursor:pointer;display:grid;gap:10px;color:rgba(255,246,230,.5);transition:color .25s}
 .fo-timeline button.on,.fo-timeline button:hover{color:#fff}
 .fo-timeline .bar{position:relative;height:3px;border-radius:3px;background:rgba(255,255,255,.18);overflow:hidden}
@@ -1050,15 +1042,24 @@ const css = `
 .fo-offers{position:relative;padding:0 var(--pad) var(--pad)}
 .fo-panels{display:grid;grid-template-columns:1fr;gap:clamp(16px,2vw,30px)}
 @media(min-width:900px){.fo-panels{grid-template-columns:1fr 1fr}}
-.fo-panel{position:relative;padding:clamp(20px,2.4vw,40px);border-radius:clamp(20px,2vw,32px);
-  background:linear-gradient(160deg,rgba(255,255,255,.075),rgba(255,255,255,.025));border:1px solid rgba(232,199,122,.22)}
+.fo-panel{position:relative;isolation:isolate;overflow:hidden;padding:clamp(20px,2.4vw,40px);border-radius:clamp(20px,2vw,32px);
+  background:linear-gradient(160deg,rgba(255,255,255,.085),rgba(255,255,255,.025));border:1px solid rgba(232,199,122,.22);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.07),0 18px 48px -34px rgba(0,0,0,.7);
+  transition:border-color .35s ease,background .35s ease,box-shadow .35s ease,transform .35s ease}
+.fo-panel::before{content:"";position:absolute;z-index:-1;inset:-1px;pointer-events:none;opacity:.0;
+  background:radial-gradient(500px 220px at 0% 0%,rgba(232,199,122,.15),transparent 70%);
+  transition:opacity .45s ease}
+.fo-panel:hover{border-color:rgba(232,199,122,.42);background:linear-gradient(160deg,rgba(255,255,255,.105),rgba(255,255,255,.035));
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.1),0 24px 60px -34px rgba(0,0,0,.8);transform:translateY(-3px)}
+.fo-panel:hover::before{opacity:1}
 .fo-panel header{padding-bottom:clamp(14px,1.6vw,24px);margin-bottom:6px;border-bottom:1px solid rgba(232,199,122,.25)}
 .fo-panel .kick{display:block;font-size:13.5px;font-weight:600;letter-spacing:.03em;color:var(--gold)}
 .fo-panel h3{margin:6px 0 0;font-family:var(--font-display),Georgia,serif;font-weight:700;font-size:clamp(28px,2.6vw,46px);line-height:1.1;letter-spacing:-.01em}
 .fo-panel ul{list-style:none;margin:0;padding:0}
 .fo-panel li{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:16px;align-items:center;padding:clamp(14px,1.4vw,22px) 0;border-bottom:1px solid rgba(255,255,255,.08);transition:transform .22s ease}
 .fo-panel li:last-child{border-bottom:0;padding-bottom:0}
-.fo-ico{display:grid;place-items:center;width:46px;height:46px;border-radius:50%;color:var(--gold2);background:rgba(232,199,122,.1);border:1px solid rgba(232,199,122,.45);transition:background .3s,color .3s}
+.fo-ico{display:grid;place-items:center;width:46px;height:46px;border-radius:50%;color:var(--gold2);background:rgba(232,199,122,.1);border:1px solid rgba(232,199,122,.45);
+  box-shadow:0 0 0 0 rgba(232,199,122,0);transition:background .35s,color .35s,transform .35s,box-shadow .35s}
 .fo-panel li b{display:block;font-size:clamp(16px,1.2vw,19px);font-weight:700;line-height:1.3}
 .fo-panel li span{display:block;margin-top:4px;font-size:clamp(14px,1vw,16px);line-height:1.5;color:rgba(255,246,230,.68)}
 .fo-tag{font-style:normal;white-space:nowrap;padding:6px 14px;border-radius:999px;font-size:12.5px;font-weight:700;color:#0a1730;background:linear-gradient(120deg,#f7e2ad,#e8c77a)}
@@ -1073,7 +1074,8 @@ const css = `
   .fo-play-toggle{flex-basis:34px;width:34px;height:34px}
 }
 @media(hover:hover){
-  .fo-panel li:hover{transform:translateX(4px)}
+  .fo-panel li:hover{transform:translateX(5px)}
+  .fo-panel li:hover .fo-ico{transform:translateY(-2px) scale(1.06);background:rgba(232,199,122,.2);box-shadow:0 0 24px rgba(232,199,122,.16)}
   }
 @media(prefers-reduced-motion:reduce){
   .fo *{animation:none!important;transition:none!important;scroll-behavior:auto!important}
