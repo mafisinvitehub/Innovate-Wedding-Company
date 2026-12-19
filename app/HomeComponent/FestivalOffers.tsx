@@ -7,9 +7,9 @@
 // Brand spelling, offer text: keezha irukkura BRAND_* matrum ROWS la
 // maathikkalaam.
 // ====================================================================
-import { useEffect, useRef, useState, type CSSProperties, type ReactElement } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type ReactElement, type KeyboardEvent } from "react";
 import type { IconType } from "react-icons";
-import { LuArrowRight, LuBrush, LuCamera, LuCode, LuImages, LuPalette, LuPercent, LuPlane, LuSparkles, LuSun, LuTreePine } from "react-icons/lu";
+import { LuArrowRight, LuBrush, LuCamera, LuCode, LuImages, LuPalette, LuPause, LuPercent, LuPlane, LuPlay, LuSparkles, LuSun, LuTreePine } from "react-icons/lu";
 import Link from "next/link";
 import { Manrope, Noto_Sans_Tamil, Playfair_Display } from "next/font/google";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
@@ -114,103 +114,294 @@ const FW = ["#f7e2ad", "#e8c77a", "#ff9f7a", "#bfe3ff", "#ffffff"];
 
 function SceneCanvas({ mode }: { mode: Mode }) {
     const ref = useRef<HTMLCanvasElement>(null);
+
     useEffect(() => {
         const canvas = ref.current;
-        const ctx = canvas?.getContext("2d");
-        if (!canvas || !ctx) return;
-        const host = canvas.parentElement as HTMLElement;
-        let w = 0, h = 0, raf = 0, prev = 0, nextLaunch = 0, visible = true;
+        const host = canvas?.parentElement;
+        const ctx = canvas?.getContext("2d", { alpha: true });
+        if (!canvas || !host || !ctx) return;
+
+        let width = 0;
+        let height = 0;
+        let dpr = 1;
+        let raf = 0;
+        let previousTime = 0;
+        let nextLaunch = 0;
+        let inView = false;
+        let pageVisible = !document.hidden;
+        let disposed = false;
+
+        const MAX_SPARKS = 320;
+        const MAX_ROCKETS = 4;
+        const sparks: P[] = [];
+        const rockets: P[] = [];
+
+        const flakes = Array.from(
+            { length: mode === "snow" ? 105 : 0 },
+            () => ({ x: Math.random(), y: Math.random(), z: Math.random(), p: Math.random() * 6.28 }),
+        );
+        const bokeh = Array.from(
+            { length: mode === "snow" ? 7 : 0 },
+            (_, i) => ({
+                x: Math.random(),
+                y: 0.5 + Math.random() * 0.5,
+                r: 18 + Math.random() * 42,
+                p: i,
+                c: i % 2 ? "255,217,138" : "255,159,122",
+            }),
+        );
+
         const resize = () => {
-            const dpr = Math.min(window.devicePixelRatio || 1, 2);
-            w = host.clientWidth; h = host.clientHeight;
-            canvas.width = w * dpr; canvas.height = h * dpr;
-            ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-        };
-        resize();
-        const ro = new ResizeObserver(resize); ro.observe(host);
-        const io = new IntersectionObserver(([e]) => { visible = e.isIntersecting; }); io.observe(host);
+            const nextWidth = host.clientWidth;
+            const nextHeight = host.clientHeight;
+            if (!nextWidth || !nextHeight) return;
 
-        const flakes = Array.from({ length: mode === "snow" ? 130 : 0 }, () => ({ x: Math.random(), y: Math.random(), z: Math.random(), p: Math.random() * 6.28 }));
-        const bokeh = Array.from({ length: mode === "snow" ? 9 : 0 }, (_, i) => ({ x: Math.random(), y: 0.5 + Math.random() * 0.5, r: 18 + Math.random() * 46, p: i, c: i % 2 ? "255,217,138" : "255,159,122" }));
-        const rockets: P[] = [], sparks: P[] = [];
+            width = nextWidth;
+            height = nextHeight;
+            dpr = Math.min(window.devicePixelRatio || 1, 1.5);
 
-        const burst = (r: P, sc: number) => {
-            const n = 100, ring = Math.random() < 0.45, c = FW[(Math.random() * FW.length) | 0], c2 = FW[(Math.random() * FW.length) | 0];
-            for (let k = 0; k < n; k++) {
-                const a = (k / n) * 6.283, v = (ring ? 3.6 : 1.2 + Math.random() * 4) * sc;
-                sparks.push({ x: r.x, y: r.y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, life: 1, c: k % 3 === 0 ? c2 : c, s: sc });
+            const pixelWidth = Math.round(width * dpr);
+            const pixelHeight = Math.round(height * dpr);
+
+            if (canvas.width !== pixelWidth || canvas.height !== pixelHeight) {
+                canvas.width = pixelWidth;
+                canvas.height = pixelHeight;
+                ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
             }
         };
 
-        const frame = (t: number) => {
-            raf = requestAnimationFrame(frame);
-            const dt = Math.min((t - (prev || t)) / 16.67, 3); prev = t;
-            if (!visible) return;
-            const s = Math.max(w / 1000, h / 800), ox = (w - 1000 * s) / 2, oy = h - 800 * s;
-            const mx = (x: number) => ox + x * s, my = (y: number) => oy + y * s;
+        const addSpark = (particle: P) => {
+            if (sparks.length >= MAX_SPARKS) sparks.splice(0, sparks.length - MAX_SPARKS + 1);
+            sparks.push(particle);
+        };
+
+        const burst = (rocket: P, scale: number) => {
+            const count = 72;
+            const ring = Math.random() < 0.4;
+            const colorA = FW[(Math.random() * FW.length) | 0];
+            const colorB = FW[(Math.random() * FW.length) | 0];
+
+            for (let i = 0; i < count; i++) {
+                const angle = (i / count) * 6.283;
+                const velocity = (ring ? 3.2 : 1.1 + Math.random() * 3.4) * scale;
+                addSpark({
+                    x: rocket.x,
+                    y: rocket.y,
+                    vx: Math.cos(angle) * velocity,
+                    vy: Math.sin(angle) * velocity,
+                    life: 1,
+                    c: i % 3 === 0 ? colorB : colorA,
+                    s: scale,
+                });
+            }
+        };
+
+        const draw = (time: number) => {
+            if (disposed || !inView || !pageVisible) {
+                raf = 0;
+                return;
+            }
+
+            raf = requestAnimationFrame(draw);
+            const dt = Math.min((time - (previousTime || time)) / 16.67, 2.5);
+            previousTime = time;
+
+            const scale = Math.max(width / 1000, height / 800);
+            const offsetX = (width - 1000 * scale) / 2;
+            const offsetY = height - 800 * scale;
+            const mapX = (x: number) => offsetX + x * scale;
+            const mapY = (y: number) => offsetY + y * scale;
 
             if (mode === "fireworks") {
                 ctx.globalCompositeOperation = "destination-out";
-                ctx.fillStyle = "rgba(0,0,0,0.14)"; ctx.fillRect(0, 0, w, h);
+                ctx.fillStyle = "rgba(0,0,0,0.16)";
+                ctx.fillRect(0, 0, width, height);
                 ctx.globalCompositeOperation = "lighter";
-                if (t > nextLaunch) {
-                    const n = Math.random() < 0.25 ? 3 : 1;
-                    for (let k = 0; k < n; k++) rockets.push({ x: mx(220 + Math.random() * 640), y: my(690), vx: (Math.random() - 0.5) * 0.8, vy: -(7 + Math.random() * 2.5) * s, life: my(90 + Math.random() * 300), c: "#fff3cf", s });
-                    nextLaunch = t + 700 + Math.random() * 900;
+
+                if (time > nextLaunch && rockets.length < MAX_ROCKETS) {
+                    const count = Math.random() < 0.2 ? 2 : 1;
+                    for (let i = 0; i < count && rockets.length < MAX_ROCKETS; i++) {
+                        rockets.push({
+                            x: mapX(220 + Math.random() * 640),
+                            y: mapY(690),
+                            vx: (Math.random() - 0.5) * 0.7,
+                            vy: -(6.5 + Math.random() * 2.2) * scale,
+                            life: mapY(90 + Math.random() * 300),
+                            c: "#fff3cf",
+                            s: scale,
+                        });
+                    }
+                    nextLaunch = time + 850 + Math.random() * 850;
                 }
-                for (let k = rockets.length - 1; k >= 0; k--) {
-                    const r = rockets[k];
-                    r.x += r.vx * dt; r.y += r.vy * dt; r.vy *= 0.986;
-                    ctx.globalAlpha = 1; ctx.fillStyle = r.c; ctx.beginPath(); ctx.arc(r.x, r.y, 2, 0, 6.283); ctx.fill();
-                    if (r.y <= r.life || r.vy > -1.3 * s) { burst(r, s); rockets.splice(k, 1); }
+
+                for (let i = rockets.length - 1; i >= 0; i--) {
+                    const rocket = rockets[i];
+                    rocket.x += rocket.vx * dt;
+                    rocket.y += rocket.vy * dt;
+                    rocket.vy *= 0.986;
+
+                    ctx.globalAlpha = 1;
+                    ctx.fillStyle = rocket.c;
+                    ctx.beginPath();
+                    ctx.arc(rocket.x, rocket.y, 2, 0, 6.283);
+                    ctx.fill();
+
+                    if (rocket.y <= rocket.life || rocket.vy > -1.3 * scale) {
+                        burst(rocket, scale);
+                        rockets.splice(i, 1);
+                    }
                 }
-                for (let k = sparks.length - 1; k >= 0; k--) {
-                    const p = sparks[k];
-                    p.vx *= 0.984; p.vy = p.vy * 0.984 + 0.04 * dt * p.s; p.x += p.vx * dt; p.y += p.vy * dt; p.life -= 0.011 * dt;
-                    if (p.life <= 0) { sparks.splice(k, 1); continue; }
-                    ctx.fillStyle = p.c;
-                    ctx.globalAlpha = p.life * 0.18; ctx.beginPath(); ctx.arc(p.x, p.y, (3.4 + p.life * 3) * p.s, 0, 6.283); ctx.fill();
-                    ctx.globalAlpha = p.life; ctx.beginPath(); ctx.arc(p.x, p.y, (1 + p.life * 1.3) * p.s, 0, 6.283); ctx.fill();
+
+                for (let i = sparks.length - 1; i >= 0; i--) {
+                    const particle = sparks[i];
+                    particle.vx *= 0.984;
+                    particle.vy = particle.vy * 0.984 + 0.04 * dt * particle.s;
+                    particle.x += particle.vx * dt;
+                    particle.y += particle.vy * dt;
+                    particle.life -= 0.011 * dt;
+
+                    if (particle.life <= 0) {
+                        sparks.splice(i, 1);
+                        continue;
+                    }
+
+                    ctx.fillStyle = particle.c;
+                    ctx.globalAlpha = particle.life * 0.16;
+                    ctx.beginPath();
+                    ctx.arc(particle.x, particle.y, (3 + particle.life * 2.5) * particle.s, 0, 6.283);
+                    ctx.fill();
+
+                    ctx.globalAlpha = particle.life;
+                    ctx.beginPath();
+                    ctx.arc(particle.x, particle.y, (0.9 + particle.life) * particle.s, 0, 6.283);
+                    ctx.fill();
                 }
                 ctx.globalAlpha = 1;
             } else if (mode === "snow") {
-                ctx.clearRect(0, 0, w, h);
+                ctx.clearRect(0, 0, width, height);
                 ctx.globalCompositeOperation = "lighter";
-                for (const b of bokeh) {
-                    b.p += 0.003 * dt;
-                    const x = (b.x + Math.sin(b.p) * 0.03) * w, y = b.y * h + Math.cos(b.p * 1.3) * 14, g = ctx.createRadialGradient(x, y, 0, x, y, b.r * s);
-                    g.addColorStop(0, `rgba(${b.c},.18)`); g.addColorStop(1, `rgba(${b.c},0)`);
-                    ctx.fillStyle = g; ctx.beginPath(); ctx.arc(x, y, b.r * s, 0, 6.283); ctx.fill();
+
+                for (const light of bokeh) {
+                    light.p += 0.003 * dt;
+                    const x = (light.x + Math.sin(light.p) * 0.03) * width;
+                    const y = light.y * height + Math.cos(light.p * 1.3) * 14;
+                    const gradient = ctx.createRadialGradient(x, y, 0, x, y, light.r * scale);
+                    gradient.addColorStop(0, `rgba(${light.c},.16)`);
+                    gradient.addColorStop(1, `rgba(${light.c},0)`);
+                    ctx.fillStyle = gradient;
+                    ctx.beginPath();
+                    ctx.arc(x, y, light.r * scale, 0, 6.283);
+                    ctx.fill();
                 }
-                ctx.globalCompositeOperation = "source-over"; ctx.fillStyle = "#ffffff";
-                for (const f of flakes) {
-                    f.y += (0.00035 + f.z * 0.0012) * dt; f.p += 0.01 * dt;
-                    if (f.y > 1.03) { f.y = -0.03; f.x = Math.random(); }
-                    ctx.globalAlpha = 0.3 + f.z * 0.6;
-                    ctx.beginPath(); ctx.arc(f.x * w + Math.sin(f.p) * (8 + f.z * 22), f.y * h, (0.8 + f.z * 2.8) * Math.max(s, 0.8), 0, 6.283); ctx.fill();
+
+                ctx.globalCompositeOperation = "source-over";
+                ctx.fillStyle = "#ffffff";
+
+                for (const flake of flakes) {
+                    flake.y += (0.00035 + flake.z * 0.0012) * dt;
+                    flake.p += 0.01 * dt;
+                    if (flake.y > 1.03) {
+                        flake.y = -0.03;
+                        flake.x = Math.random();
+                    }
+
+                    ctx.globalAlpha = 0.3 + flake.z * 0.6;
+                    ctx.beginPath();
+                    ctx.arc(
+                        flake.x * width + Math.sin(flake.p) * (8 + flake.z * 22),
+                        flake.y * height,
+                        (0.8 + flake.z * 2.8) * Math.max(scale, 0.8),
+                        0,
+                        6.283,
+                    );
+                    ctx.fill();
                 }
                 ctx.globalAlpha = 1;
             } else {
-                ctx.clearRect(0, 0, w, h);
+                ctx.clearRect(0, 0, width, height);
                 ctx.globalCompositeOperation = "lighter";
-                if (Math.random() < 0.6 * dt) sparks.push({ x: mx(640 + (Math.random() - 0.5) * 120), y: my(556), vx: (Math.random() - 0.5) * 0.5, vy: -(0.5 + Math.random() * 1.6) * s, life: 1, c: ["#ffb347", "#ff7a3d", "#ffe29a"][(Math.random() * 3) | 0], s });
-                for (let k = sparks.length - 1; k >= 0; k--) {
-                    const p = sparks[k];
-                    p.x += (p.vx + Math.sin(p.y * 0.05) * 0.4) * dt; p.y += p.vy * dt; p.life -= 0.005 * dt;
-                    if (p.life <= 0) { sparks.splice(k, 1); continue; }
-                    ctx.fillStyle = p.c;
-                    ctx.globalAlpha = p.life * 0.25; ctx.beginPath(); ctx.arc(p.x, p.y, (3.5 + p.life * 2) * p.s, 0, 6.283); ctx.fill();
-                    ctx.globalAlpha = p.life; ctx.beginPath(); ctx.arc(p.x, p.y, (0.9 + p.life * 1.4) * p.s, 0, 6.283); ctx.fill();
+
+                if (Math.random() < 0.45 * dt && sparks.length < 90) {
+                    addSpark({
+                        x: mapX(640 + (Math.random() - 0.5) * 120),
+                        y: mapY(556),
+                        vx: (Math.random() - 0.5) * 0.5,
+                        vy: -(0.5 + Math.random() * 1.6) * scale,
+                        life: 1,
+                        c: ["#ffb347", "#ff7a3d", "#ffe29a"][(Math.random() * 3) | 0],
+                        s: scale,
+                    });
+                }
+
+                for (let i = sparks.length - 1; i >= 0; i--) {
+                    const particle = sparks[i];
+                    particle.x += (particle.vx + Math.sin(particle.y * 0.05) * 0.4) * dt;
+                    particle.y += particle.vy * dt;
+                    particle.life -= 0.005 * dt;
+
+                    if (particle.life <= 0) {
+                        sparks.splice(i, 1);
+                        continue;
+                    }
+
+                    ctx.fillStyle = particle.c;
+                    ctx.globalAlpha = particle.life * 0.22;
+                    ctx.beginPath();
+                    ctx.arc(particle.x, particle.y, (3 + particle.life * 2) * particle.s, 0, 6.283);
+                    ctx.fill();
+
+                    ctx.globalAlpha = particle.life;
+                    ctx.beginPath();
+                    ctx.arc(particle.x, particle.y, (0.9 + particle.life) * particle.s, 0, 6.283);
+                    ctx.fill();
                 }
                 ctx.globalAlpha = 1;
             }
         };
-        raf = requestAnimationFrame(frame);
-        return () => { cancelAnimationFrame(raf); ro.disconnect(); io.disconnect(); };
+
+        const start = () => {
+            if (disposed || !inView || !pageVisible || raf) return;
+            previousTime = 0;
+            raf = requestAnimationFrame(draw);
+        };
+
+        const stop = () => {
+            if (raf) cancelAnimationFrame(raf);
+            raf = 0;
+            previousTime = 0;
+        };
+
+        const intersectionObserver = new IntersectionObserver(([entry]) => {
+            inView = entry.isIntersecting;
+            if (inView) start();
+            else stop();
+        }, { threshold: 0.01 });
+
+        const resizeObserver = new ResizeObserver(resize);
+        resizeObserver.observe(host);
+        intersectionObserver.observe(host);
+        resize();
+
+        const onVisibilityChange = () => {
+            pageVisible = !document.hidden;
+            if (pageVisible) start();
+            else stop();
+        };
+        document.addEventListener("visibilitychange", onVisibilityChange);
+
+        return () => {
+            disposed = true;
+            stop();
+            resizeObserver.disconnect();
+            intersectionObserver.disconnect();
+            document.removeEventListener("visibilitychange", onVisibilityChange);
+            sparks.length = 0;
+            rockets.length = 0;
+        };
     }, [mode]);
+
     return <canvas ref={ref} className="fo-canvas" aria-hidden="true" />;
 }
-
 /* ───────────────────────── Scenes (viewBox 1000 × 800, anchored bottom) ───────────────────────── */
 const SVG_PROPS = { viewBox: "0 0 1000 800", preserveAspectRatio: "xMidYMax slice", className: "fo-svg", "aria-hidden": true } as const;
 
@@ -417,112 +608,325 @@ function Line({ text, italic, delay, reduce }: { text: string; italic?: boolean;
     );
 }
 
-/* ───────────────────────── Component ───────────────────────── */
-export default function FestivalOffers({ ctaHref = "/contact", ctaLabel = "Contact our team" }: { ctaHref?: string; ctaLabel?: string }) {
-    const reduce = !!useReducedMotion();
-    const [mounted, setMounted] = useState(false);
-    const [active, setActive] = useState(0);
+/* ───────────────────────── Reusable UI components ───────────────────────── */
 
-    useEffect(() => setMounted(true), []);
-    useEffect(() => {
-        if (reduce) return;
-        const id = setTimeout(() => setActive((a) => (a + 1) % SCENES.length), SCENE_MS);
-        return () => clearTimeout(id);
-    }, [active, reduce]);
+function FestivalTimeline({
+    active,
+    playing,
+    running,
+    reduce,
+    onSelect,
+    onTogglePlay,
+}: {
+    active: number;
+    playing: boolean;
+    running: boolean;
+    reduce: boolean;
+    onSelect: (index: number) => void;
+    onTogglePlay: () => void;
+}) {
+    return (
+        <div className="fo-timeline-wrap" data-running={running} data-reduced={reduce}>
+            <div className="fo-timeline" role="tablist" aria-label="Festival scenes">
+                {SCENES.map((scene, index) => (
+                    <button
+                        key={scene.id}
+                        type="button"
+                        role="tab"
+                        aria-selected={index === active}
+                        aria-label={`Show ${scene.name} scene`}
+                        tabIndex={index === active ? 0 : -1}
+                        className={index === active ? "on" : ""}
+                        onClick={() => onSelect(index)}
+                    >
+                        <span className="bar" aria-hidden="true">
+                            {index < active && <span className="full" />}
+                            {index === active && (
+                                <span key={`${scene.id}-${active}-${running}`} className="fill" />
+                            )}
+                        </span>
+                        <span className="lab">
+                            <scene.icon size={15} aria-hidden="true" />
+                            {scene.name}
+                        </span>
+                    </button>
+                ))}
+            </div>
 
-    const cur = SCENES[active];
-    const Scene = cur.Scene;
+            {/* <button
+                type="button"
+                className="fo-play-toggle"
+                onClick={onTogglePlay}
+                disabled={reduce}
+                aria-label={playing ? "Pause festival slideshow" : "Play festival slideshow"}
+                title={playing ? "Pause slideshow" : "Play slideshow"}
+            >
+                {playing ? <LuPause size={16} /> : <LuPlay size={16} />}
+            </button> */}
+        </div>
+    );
+}
+
+function OfferItem({ item }: { item: Offer }) {
+    const Icon = item.icon;
 
     return (
-        <section className={`fo ${display.variable} ${sans.variable} ${tamil.variable}`} aria-label="Festival season offers">
+        <>
+            <em className="fo-ico" aria-hidden="true">
+                <Icon size={20} />
+            </em>
+            <div className="fo-offer-copy">
+                <b>{item.title}</b>
+                <span>{item.desc}</span>
+            </div>
+            <i className="fo-tag">{item.tag}</i>
+        </>
+    );
+}
+
+function OfferPanel({
+    row,
+    index,
+    reduce,
+}: {
+    row: (typeof ROWS)[number];
+    index: number;
+    reduce: boolean;
+}) {
+    return (
+        <motion.article
+            className="fo-panel"
+            initial={reduce ? false : { opacity: 0, y: 22 }}
+            whileInView={{ opacity: 1, y: 0 }}
+            viewport={{ once: true, amount: 0.12 }}
+            transition={{
+                duration: reduce ? 0 : 0.65,
+                delay: reduce ? 0 : index * 0.1,
+                ease: [0.2, 0.85, 0.2, 1],
+            }}
+        >
+            <header>
+                <span className="kick">{row.kicker}</span>
+                <h3>{row.brand}</h3>
+            </header>
+
+            <ul>
+                {row.items.map((item, itemIndex) => (
+                    <motion.li
+                        key={item.title}
+                        initial={reduce ? false : { opacity: 0, x: -10 }}
+                        whileInView={{ opacity: 1, x: 0 }}
+                        viewport={{ once: true, amount: 0.15 }}
+                        transition={{
+                            duration: reduce ? 0 : 0.42,
+                            delay: reduce ? 0 : index * 0.08 + itemIndex * 0.055,
+                        }}
+                    >
+                        <OfferItem item={item} />
+                    </motion.li>
+                ))}
+            </ul>
+        </motion.article>
+    );
+}
+
+function OfferPanels({ reduce }: { reduce: boolean }) {
+    return (
+        <div className="fo-offers">
+            <div className="fo-panels">
+                {ROWS.map((row, index) => (
+                    <OfferPanel
+                        key={row.brand}
+                        row={row}
+                        index={index}
+                        reduce={reduce}
+                    />
+                ))}
+            </div>
+            <p className="fo-note">Offers are valid for the festival season only.</p>
+        </div>
+    );
+}
+
+/* ───────────────────────── Main component ───────────────────────── */
+
+type FestivalOffersProps = {
+    ctaHref?: string;
+    ctaLabel?: string;
+    className?: string;
+};
+
+export default function FestivalOffers({
+    ctaHref = "/contact",
+    ctaLabel = "Contact our team",
+    className = "",
+}: FestivalOffersProps) {
+    const reduce = !!useReducedMotion();
+    const [active, setActive] = useState(0);
+    const [playing, setPlaying] = useState(true);
+    const [hovered, setHovered] = useState(false);
+    const [focused, setFocused] = useState(false);
+
+    const current = SCENES[active];
+    const Scene = current.Scene;
+    const shouldAutoplay = playing && !hovered && !focused && !reduce;
+
+    useEffect(() => {
+        if (!shouldAutoplay) return;
+
+        const timer = window.setTimeout(() => {
+            setActive((currentIndex) => (currentIndex + 1) % SCENES.length);
+        }, SCENE_MS);
+
+        return () => window.clearTimeout(timer);
+    }, [active, shouldAutoplay]);
+
+    useEffect(() => {
+        if (reduce) setPlaying(false);
+    }, [reduce]);
+
+    const selectScene = (index: number) => {
+        setActive(index);
+        if (reduce) setPlaying(false);
+    };
+
+    const handleKeyDown = (event: KeyboardEvent<HTMLElement>) => {
+        if (event.key === "ArrowRight") {
+            event.preventDefault();
+            setActive((index) => (index + 1) % SCENES.length);
+        } else if (event.key === "ArrowLeft") {
+            event.preventDefault();
+            setActive((index) => (index - 1 + SCENES.length) % SCENES.length);
+        }
+    };
+
+    return (
+        <section
+            className={`fo ${display.variable} ${sans.variable} ${tamil.variable}${className ? ` ${className}` : ""}`}
+            aria-label="Festival season offers"
+            aria-roledescription="carousel"
+            onPointerEnter={(event) => {
+                if (event.pointerType === "mouse") setHovered(true);
+            }}
+            onPointerLeave={(event) => {
+                if (event.pointerType === "mouse") setHovered(false);
+            }}
+            onFocusCapture={() => setFocused(true)}
+            onBlurCapture={(event) => {
+                if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+                    setFocused(false);
+                }
+            }}
+            onKeyDown={handleKeyDown}
+        >
             <style>{css}</style>
+
             <div className="fo-card">
                 <div className="fo-hero">
                     <div className="fo-stage" aria-hidden="true">
-                        {mounted && (
-                            <AnimatePresence>
-                                <motion.div key={cur.id} className="fo-scene" initial={reduce ? false : { opacity: 0, scale: 1.08 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0 }} transition={{ duration: 1.2, ease: "easeOut" }}>
-                                    <motion.div className="fo-kb" initial={{ scale: 1, x: 0 }} animate={reduce ? undefined : { scale: 1.09, x: -16 }} transition={{ duration: SCENE_MS / 1000 + 1.2, ease: "linear" }}>
-                                        <Scene />
-                                        {!reduce && <SceneCanvas mode={cur.mode} />}
-                                    </motion.div>
+                        <AnimatePresence mode="sync" initial={false}>
+                            <motion.div
+                                key={current.id}
+                                className="fo-scene"
+                                initial={reduce ? false : { opacity: 0, scale: 1.035 }}
+                                animate={{ opacity: 1, scale: 1 }}
+                                exit={{ opacity: 0 }}
+                                transition={{ duration: reduce ? 0 : 0.48, ease: "easeOut" }}
+                            >
+                                <motion.div
+                                    className="fo-kb"
+                                    initial={false}
+                                    animate={reduce ? undefined : { scale: 1.055, x: -10 }}
+                                    transition={{
+                                        duration: SCENE_MS / 1000 + 0.8,
+                                        ease: "linear",
+                                    }}
+                                >
+                                    <Scene />
+                                    {!reduce && <SceneCanvas mode={current.mode} />}
                                 </motion.div>
-                            </AnimatePresence>
-                        )}
-                        <div className="fo-leak" /><div className="fo-film" />
-                        <AnimatePresence mode="wait">
-                            <motion.div key={cur.id} className={`fo-greet${cur.tamil ? " ta" : ""}`} initial={{ y: 16, opacity: 0 }} animate={{ y: 0, opacity: 1 }} exit={{ opacity: 0 }} transition={{ delay: 0.5, duration: 0.8 }}>
-                                <cur.icon size={20} /> {cur.greeting}
+                            </motion.div>
+                        </AnimatePresence>
+
+                        <div className="fo-leak" />
+                        <div className="fo-film" />
+
+                        <AnimatePresence mode="wait" initial={false}>
+                            <motion.div
+                                key={current.id}
+                                className={`fo-greet${current.tamil ? " ta" : ""}`}
+                                initial={reduce ? false : { y: 12, opacity: 0 }}
+                                animate={{ y: 0, opacity: 1 }}
+                                exit={{ y: -8, opacity: 0 }}
+                                transition={{ duration: reduce ? 0 : 0.45 }}
+                            >
+                                <current.icon size={20} aria-hidden="true" />
+                                {current.greeting}
                             </motion.div>
                         </AnimatePresence>
                     </div>
 
                     <div className="fo-copy">
-                        <div className="fo-live"><b /> Festival season · Limited time</div>
+                        <div className="fo-live">
+                            <b aria-hidden="true" />
+                            Festival season · Limited time
+                        </div>
 
                         <h2 className="fo-title" aria-label="Festival Offers">
                             <Line text="Festival" delay={0.1} reduce={reduce} />
-                            <Line text="Offers" italic delay={0.25} reduce={reduce} />
+                            <Line text="Offers" italic delay={0.22} reduce={reduce} />
                         </h2>
 
                         <div className="fo-fname-wrap" aria-live="polite">
                             <span className="fo-for">for</span>
-                            <AnimatePresence mode="wait">
-                                <motion.span key={cur.id} className="fo-fname" style={{ "--g1": cur.g1, "--g2": cur.g2 } as CSSProperties}
-                                    initial={reduce ? false : { y: 22, opacity: 0 }} animate={{ y: 0, opacity: 1 }} exit={{ y: -22, opacity: 0 }} transition={{ duration: 0.5 }}>
-                                    {cur.name}
+                            <AnimatePresence mode="wait" initial={false}>
+                                <motion.span
+                                    key={current.id}
+                                    className="fo-fname"
+                                    style={{
+                                        "--g1": current.g1,
+                                        "--g2": current.g2,
+                                    } as CSSProperties}
+                                    initial={reduce ? false : { y: 16, opacity: 0 }}
+                                    animate={{ y: 0, opacity: 1 }}
+                                    exit={{ y: -12, opacity: 0 }}
+                                    transition={{ duration: reduce ? 0 : 0.38 }}
+                                >
+                                    {current.name}
                                 </motion.span>
                             </AnimatePresence>
                         </div>
 
-                        <p className="fo-p">Complimentary shoots, honeymoons and savings across {BRAND_WEDDING} and {BRAND_APP} — available this festival season only.</p>
+                        <p className="fo-p">
+                            Complimentary shoots, honeymoons and savings across {BRAND_WEDDING} and {BRAND_APP} — available this festival season only.
+                        </p>
 
                         <div className="fo-actions">
-                            <Link className="fo-cta" href={ctaHref}><span>{ctaLabel}</span><LuArrowRight size={20} /></Link>
+                            <Link className="fo-cta" href={ctaHref}>
+                                <span>{ctaLabel}</span>
+                                <LuArrowRight size={20} aria-hidden="true" />
+                            </Link>
                             <span className="fo-wish">இனிய பண்டிகை வாழ்த்துகள்</span>
                         </div>
 
-                        <div className="fo-timeline" role="tablist" aria-label="Festival scenes">
-                            {SCENES.map((s, i) => (
-                                <button key={s.id} role="tab" aria-selected={i === active} className={i === active ? "on" : ""} onClick={() => setActive(i)}>
-                                    <span className="bar">
-                                        {i < active && <span className="full" />}
-                                        {i === active && <motion.span key={`${s.id}-${active}`} className="fill" initial={{ scaleX: reduce ? 1 : 0 }} animate={{ scaleX: 1 }} transition={{ duration: reduce ? 0 : SCENE_MS / 1000, ease: "linear" }} />}
-                                    </span>
-                                    <span className="lab"><s.icon size={15} /> {s.name}</span>
-                                </button>
-                            ))}
-                        </div>
+                        <FestivalTimeline
+                            active={active}
+                            playing={playing && !reduce}
+                            running={shouldAutoplay}
+                            reduce={reduce}
+                            onSelect={selectScene}
+                            onTogglePlay={() => {
+                                if (!reduce) setPlaying((value) => !value);
+                            }}
+                        />
                     </div>
                 </div>
 
-                <div className="fo-offers">
-                    <div className="fo-panels">
-                        {ROWS.map((row, pi) => (
-                            <motion.div key={row.brand} className="fo-panel" initial={reduce ? false : { opacity: 0, y: 30 }} whileInView={{ opacity: 1, y: 0 }} viewport={{ once: true, margin: "-60px" }} transition={{ duration: 0.8, delay: pi * 0.12, ease: [0.2, 0.85, 0.2, 1] }}>
-                                <header>
-                                    <span className="kick">{row.kicker}</span>
-                                    <h3>{row.brand}</h3>
-                                </header>
-                                <ul>
-                                    {row.items.map((it, k) => (
-                                        <motion.li key={it.title} initial={reduce ? false : { opacity: 0, x: -14 }} whileInView={{ opacity: 1, x: 0 }} viewport={{ once: true }} transition={{ duration: 0.6, delay: 0.25 + pi * 0.12 + k * 0.09 }}>
-                                            <em className="fo-ico"><it.icon size={20} /></em>
-                                            <div><b>{it.title}</b><span>{it.desc}</span></div>
-                                            <i className="fo-tag">{it.tag}</i>
-                                        </motion.li>
-                                    ))}
-                                </ul>
-                            </motion.div>
-                        ))}
-                    </div>
-                    <p className="fo-note">Offers are valid for the festival season only.</p>
-                </div>
+                <OfferPanels reduce={reduce} />
             </div>
         </section>
     );
 }
-
 /* ───────────────────────── Styles ───────────────────────── */
 const css = `
 .fo{--gold:#e8c77a;--gold2:#f7e2ad;--ivory:#fff6e6;--peach:#ff9f7a;
@@ -547,20 +951,19 @@ const css = `
 }
 .fo-scene,.fo-kb,.fo-svg,.fo-canvas{position:absolute;inset:0;width:100%;height:100%}
 .fo-canvas{pointer-events:none}
-.fo-leak{position:absolute;inset:0;pointer-events:none;mix-blend-mode:screen;opacity:.5;
-  background:linear-gradient(105deg,transparent 35%,rgba(255,190,120,.35) 48%,transparent 62%);background-size:260% 100%;animation:fo-leak 9s ease-in-out infinite}
-@keyframes fo-leak{0%{background-position:160% 0}60%,100%{background-position:-60% 0}}
-.fo-film{position:absolute;inset:-20%;pointer-events:none;opacity:.12;mix-blend-mode:overlay;animation:fo-grain .7s steps(5) infinite;
-  background-image:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='180' height='180'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2'/></filter><rect width='180' height='180' filter='url(%23n)'/></svg>")}
-@keyframes fo-grain{0%{transform:translate(0,0)}25%{transform:translate(-3%,2%)}50%{transform:translate(2%,-3%)}75%{transform:translate(-2%,-2%)}100%{transform:translate(3%,3%)}}
+.fo-leak{position:absolute;inset:0;pointer-events:none;opacity:.42;
+  background:radial-gradient(ellipse at 72% 24%,rgba(255,210,145,.18),transparent 42%),
+  linear-gradient(115deg,transparent 36%,rgba(255,190,120,.16) 52%,transparent 68%)}
+.fo-film{position:absolute;inset:0;pointer-events:none;opacity:.1;
+  background:radial-gradient(ellipse at 50% 50%,transparent 40%,rgba(0,0,0,.32) 100%)}
 .fo-greet{position:absolute;right:clamp(16px,2.4vw,40px);top:clamp(16px,2.4vw,40px);display:inline-flex;align-items:center;gap:10px;padding:10px 20px;border-radius:999px;
   font-family:var(--font-display),Georgia,serif;font-style:italic;font-size:clamp(18px,1.7vw,28px);
-  background:rgba(6,15,33,.5);border:1px solid rgba(232,199,122,.4);backdrop-filter:blur(12px)}
+  background:rgba(6,15,33,.5);border:1px solid rgba(232,199,122,.4);backdrop-filter:none}
 .fo-greet.ta{font-family:var(--font-tamil),var(--font-sans),sans-serif;font-style:normal;font-weight:700;font-size:clamp(17px,1.5vw,25px)}
 .fo-greet svg{color:var(--gold)}
 
 .fo-live{display:inline-flex;align-items:center;gap:10px;padding:8px 18px;border-radius:999px;font-size:13.5px;font-weight:600;letter-spacing:.02em;
-  background:rgba(255,255,255,.06);border:1px solid rgba(232,199,122,.35);backdrop-filter:blur(10px)}
+  background:rgba(255,255,255,.06);border:1px solid rgba(232,199,122,.35);backdrop-filter:none}
 .fo-live b{position:relative;width:8px;height:8px;border-radius:50%;background:var(--peach)}
 .fo-live b::after{content:"";position:absolute;inset:0;border-radius:50%;background:var(--peach);animation:fo-ping 1.8s ease-out infinite}
 @keyframes fo-ping{to{transform:scale(3.4);opacity:0}}
@@ -583,16 +986,27 @@ const css = `
 .fo-cta svg{transition:transform .25s}
 .fo-cta:hover{transform:translateY(-2px);box-shadow:0 18px 40px -10px rgba(232,199,122,.75)}.fo-cta:hover svg{transform:translateX(5px)}
 .fo-cta::after{content:"";position:absolute;inset:0;pointer-events:none;background:linear-gradient(110deg,transparent 35%,rgba(255,255,255,.65) 50%,transparent 65%);
-  background-size:260% 100%;animation:fo-leak 4.5s ease-in-out infinite}
+  background-size:100% 100%;opacity:.22}
 .fo-cta:focus-visible,.fo-timeline button:focus-visible{outline:2px solid #fff;outline-offset:3px}
 
-.fo-timeline{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;width:min(100%,520px);margin-top:clamp(26px,3vw,48px)}
+.fo-timeline-wrap{display:flex;align-items:center;gap:14px;width:min(100%,560px);margin-top:clamp(26px,3vw,48px)}
+.fo-timeline{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;flex:1;min-width:0}
+.fo-play-toggle{display:grid;place-items:center;flex:0 0 38px;width:38px;height:38px;border:1px solid rgba(232,199,122,.35);border-radius:50%;
+  color:var(--gold2);background:rgba(255,255,255,.06);cursor:pointer;transition:background .2s,color .2s,transform .2s}
+.fo-play-toggle:hover{background:rgba(232,199,122,.18);color:#fff;transform:scale(1.04)}
+.fo-play-toggle:focus-visible{outline:2px solid #fff;outline-offset:3px}
 .fo-timeline button{all:unset;cursor:pointer;display:grid;gap:10px;color:rgba(255,246,230,.5);transition:color .25s}
 .fo-timeline button.on,.fo-timeline button:hover{color:#fff}
 .fo-timeline .bar{position:relative;height:3px;border-radius:3px;background:rgba(255,255,255,.18);overflow:hidden}
 .fo-timeline .fill,.fo-timeline .full{position:absolute;inset:0;border-radius:3px;background:linear-gradient(90deg,#f7e2ad,#e8c77a);transform-origin:left}
+.fo-timeline .fill{transform:scaleX(0);animation:fo-progress 7.5s linear forwards;animation-play-state:paused}
+.fo-timeline-wrap[data-running="true"] .fill{animation-play-state:running}
+.fo-timeline-wrap[data-reduced="true"] .fill{transform:scaleX(1);animation:none}
+@keyframes fo-progress{to{transform:scaleX(1)}}
 .fo-timeline .lab{display:inline-flex;align-items:center;gap:7px;font-size:14px;font-weight:600}
 .fo-timeline:focus-within{outline:none}
+.fo-scene,.fo-kb{backface-visibility:hidden}
+.fo-canvas{display:block;contain:strict;pointer-events:none}
 
 /* SVG animation */
 .fo-tw{animation:fo-tw 2.8s ease-in-out infinite}
@@ -637,21 +1051,32 @@ const css = `
 .fo-panels{display:grid;grid-template-columns:1fr;gap:clamp(16px,2vw,30px)}
 @media(min-width:900px){.fo-panels{grid-template-columns:1fr 1fr}}
 .fo-panel{position:relative;padding:clamp(20px,2.4vw,40px);border-radius:clamp(20px,2vw,32px);
-  background:linear-gradient(160deg,rgba(255,255,255,.07),rgba(255,255,255,.02));border:1px solid rgba(232,199,122,.22);backdrop-filter:blur(10px)}
+  background:linear-gradient(160deg,rgba(255,255,255,.075),rgba(255,255,255,.025));border:1px solid rgba(232,199,122,.22)}
 .fo-panel header{padding-bottom:clamp(14px,1.6vw,24px);margin-bottom:6px;border-bottom:1px solid rgba(232,199,122,.25)}
 .fo-panel .kick{display:block;font-size:13.5px;font-weight:600;letter-spacing:.03em;color:var(--gold)}
 .fo-panel h3{margin:6px 0 0;font-family:var(--font-display),Georgia,serif;font-weight:700;font-size:clamp(28px,2.6vw,46px);line-height:1.1;letter-spacing:-.01em}
 .fo-panel ul{list-style:none;margin:0;padding:0}
-.fo-panel li{display:grid;grid-template-columns:auto 1fr auto;gap:16px;align-items:center;padding:clamp(14px,1.4vw,22px) 0;border-bottom:1px solid rgba(255,255,255,.08);transition:transform .3s}
+.fo-panel li{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:16px;align-items:center;padding:clamp(14px,1.4vw,22px) 0;border-bottom:1px solid rgba(255,255,255,.08);transition:transform .22s ease}
 .fo-panel li:last-child{border-bottom:0;padding-bottom:0}
-.fo-panel li:hover{transform:translateX(6px)}
 .fo-ico{display:grid;place-items:center;width:46px;height:46px;border-radius:50%;color:var(--gold2);background:rgba(232,199,122,.1);border:1px solid rgba(232,199,122,.45);transition:background .3s,color .3s}
-.fo-panel li:hover .fo-ico{background:linear-gradient(135deg,#f7e2ad,#e8c77a);color:#0a1730}
 .fo-panel li b{display:block;font-size:clamp(16px,1.2vw,19px);font-weight:700;line-height:1.3}
 .fo-panel li span{display:block;margin-top:4px;font-size:clamp(14px,1vw,16px);line-height:1.5;color:rgba(255,246,230,.68)}
 .fo-tag{font-style:normal;white-space:nowrap;padding:6px 14px;border-radius:999px;font-size:12.5px;font-weight:700;color:#0a1730;background:linear-gradient(120deg,#f7e2ad,#e8c77a)}
 .fo-note{margin:clamp(18px,2vw,30px) 0 0;text-align:center;font-size:14px;color:rgba(255,246,230,.55)}
 
-@media(max-width:560px){.fo-panel li{grid-template-columns:auto 1fr}.fo-tag{grid-column:2;justify-self:start}.fo-timeline .lab{font-size:12.5px}}
-@media(prefers-reduced-motion:reduce){.fo *,.fo-cta::after{animation:none!important;transition:none!important}.fo-draw{stroke-dashoffset:0}}
+@media(max-width:560px){
+  .fo-panel li{grid-template-columns:auto minmax(0,1fr);gap:12px}
+  .fo-tag{grid-column:2;justify-self:start}
+  .fo-timeline-wrap{gap:8px}
+  .fo-timeline{gap:8px}
+  .fo-timeline .lab{font-size:11.5px;gap:5px}
+  .fo-play-toggle{flex-basis:34px;width:34px;height:34px}
+}
+@media(hover:hover){
+  .fo-panel li:hover{transform:translateX(4px)}
+  }
+@media(prefers-reduced-motion:reduce){
+  .fo *{animation:none!important;transition:none!important;scroll-behavior:auto!important}
+  .fo-draw{stroke-dashoffset:0}
+}
 `;
