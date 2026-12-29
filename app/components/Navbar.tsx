@@ -99,11 +99,13 @@ ${hideLogo
 
                 <Link href="/">
                     <Image
-                        src="/innovate_navbar_christmas.webp"
+                        // src="/innovate logo.png"
+                        src="/newyear/logo-newyear-light.gif"
                         alt="Innovate Logo"
                         width={160}
                         height={60}
-                        className="h-auto w-56 transition-all duration-500"
+                        // className="h-auto w-auto transition-all duration-500"
+                        className="h-auto w-[50%] md:w-[30%] md:mx-auto transition-all duration-500"
                     />
                 </Link>
 

@@ -25,7 +25,8 @@ const Footer = () => {
                     <div>
                         <Link href="/">
                             <Image
-                                src="/innovate_footer_christmas.webp"
+                                // src="/innovate logo white.png"
+                                src="/newyear/logo-newyear-dark.gif"
                                 alt="Innovate Logo"
                                 width={160}
                                 height={60}
