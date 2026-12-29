@@ -3,7 +3,7 @@ import { Geist, Geist_Mono } from "next/font/google";
 import "./globals.css";
 import LayoutShell from "./components/LayoutShell";
 import { Toaster } from "react-hot-toast";
-import ChristmasEffects from "./components/christmas";
+import NewYearEffects from "./components/newyear";
 
 const geistSans = Geist({
   variable: "--font-geist-sans",
@@ -77,7 +77,7 @@ export default function RootLayout({
         <LayoutShell>
           <Toaster position="top-right" />
           {children}
-          <ChristmasEffects />
+          <NewYearEffects />
         </LayoutShell>
 
       </body>
